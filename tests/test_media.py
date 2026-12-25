@@ -48,3 +48,38 @@ def test_build_target_path_avoids_existing_and_reserved_names(tmp_path: Path) ->
         False, True, True, True,
     )
     assert result == tmp_path / "file_2.txt"
+
+
+def test_capture_datetime_original_wins_over_other_exif_dates(tmp_path: Path) -> None:
+    from PIL import Image
+
+    from mover_git.media import get_media_datetime
+
+    path = tmp_path / "synthetic.jpg"
+    exif = Image.Exif()
+    exif[306] = "2025:01:01 01:02:03"
+    exif[36868] = "2024:02:02 04:05:06"
+    exif[36867] = "2023:03:03 07:08:09"
+    with Image.new("RGB", (2, 2), "white") as image:
+        image.save(path, exif=exif)
+    assert get_media_datetime(path) == datetime(2023, 3, 3, 7, 8, 9)
+
+
+def test_missing_exif_unreadable_image_and_video_use_actual_mtime(tmp_path: Path) -> None:
+    import os
+
+    from PIL import Image
+
+    from mover_git.media import get_media_datetime
+
+    plain = tmp_path / "no-exif.jpg"
+    with Image.new("RGB", (2, 2), "white") as image:
+        image.save(plain)
+    unreadable = tmp_path / "unreadable.jpg"
+    unreadable.write_bytes(b"synthetic invalid image")
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"synthetic video placeholder")
+    for path in (plain, unreadable, video):
+        os.utime(path, (1700000000, 1700000000))
+        expected = datetime.fromtimestamp(path.stat().st_mtime)
+        assert get_media_datetime(path) == expected
